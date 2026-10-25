@@ -20,12 +20,14 @@ npx skills add meridian-online/data-analysis-skills
 
 ## The skills
 
-- `dashboard-from-data`: compose a linked dashboard from a data file.
+- `using-arcform`: the entry point for any question about tabular data. It covers what a Protocol is, the safety model, an environment check, the size of the work, and which skill to load next.
+- `dashboard-from-data`: compose a linked dashboard from a dataset or a folder of related files.
 - `scoping-an-analysis`: pin down the question and what would answer it before any query is run.
 - `profiling-and-typing-data`: profile a dataset and settle the type of each column.
 - `building-and-checking-a-protocol`: write a Protocol and check it before you rely on it.
 - `presenting-findings`: report what the analysis found, with the evidence behind it.
-- `using-arcform`: how to work with arc and Protocols, for any task not covered above.
+
+The dashboards and charts are drawn in Brightfield.
 
 ## Where changes go
 
