@@ -1,0 +1,111 @@
+# Step kinds: which to record, and how
+
+Every step goes into the Protocol through a record verb, and every record verb runs nothing. Take the first kind that fits.
+
+| Order | Kind | When |
+| --- | --- | --- |
+| 1 | An operation arc holds | `sql_recognise` names one for your statement |
+| 2 | A SQL step | Any other statement DuckDB parses |
+| 3 | An operator | Fetching, entity resolution, embedding, projection, export or publishing |
+| 4 | A shell command | Nothing above can do it |
+
+The order is about what arc can see. An operation is a step arc knows by name: it knows what the step does, not only what it reads and writes, and shows it that way. A SQL step is read by arc's SQL introspection, so arc knows its inputs and outputs. An operator declares what it reads and writes and has its `with:` checked before anything runs. A shell command is opaque: arc sees neither what it reads nor what it writes unless you declare them, so it comes last.
+
+## 1. An operation arc holds
+
+Ask arc what it reads your statement as. When the reply names an operation (`filter-rows`, `sort-rows`), record that operation. `sql_record` does this for you: a statement `sql_recognise` names is recorded as the operation's step either way.
+
+| Step | CLI | MCP |
+| --- | --- | --- |
+| What arc reads a statement as | `arc sql recognise "<statement>"` | `sql_recognise` with `sql` |
+| Say what a recorded step was recorded as: its operation, tables and arguments | `arc operation read <step> --dir <dir>` | `operation_read` with `step`, `dir` |
+| The operations arc holds | `arc operation list --json` | `operation_describe` (no arguments) |
+| What one operation takes | `arc operation describe <long-name>` | `operation_describe` with `operation` |
+| Record it | `arc operation record <long-name> --on <table> --name <step> --arg <key>=<value> --description "<why>" --dir <dir>` | `operation_record` with `operation`, `on`, `name`, `arguments`, `description`, `dir` |
+
+`SELECT *` from one table with a `WHERE` and no other clause is `filter-rows` on that table.
+
+## 2. A SQL step
+
+Record a `SELECT`. arc writes it as a model under `models/` that makes a table named after the step, so the step's name is the table's name. One `SELECT` per step: one table, one purpose.
+
+| Step | CLI | MCP |
+| --- | --- | --- |
+| Record a statement as a step | `arc sql record "<select>" --name <step> --description "<why>" --dir <dir>` | `sql_record` with `sql`, `name`, `description`, `dir` |
+| Change a SQL step's statement in place | `arc sql rewrite "<sql>" --step <step> --dir <dir>` | `sql_rewrite` with `sql`, `step`, `dir` |
+| Try the `SELECT` first, read-only | `arc sql query "<select>" --limit 20 --dir <dir>` | `sql_query` with `sql`, `limit`, `dir` |
+
+Trying a `SELECT` with `sql_query` is how you check it before recording; the answer still comes from the recorded step and a run, never from the query.
+
+To change a SQL step's statement, rewrite its model in place with `sql_rewrite` (`arc sql rewrite`): the step keeps its name and its place. A statement arc reads as an operation stays that operation's step; anything else becomes your own SQL. To change a step's name or kind, or an operator or command step, delete it and record it again under the same name; it is recorded at the end of the list, so move it back before the steps that read its table.
+
+Address a step by its name, `steps[name=<step>]`, rather than by its place, `steps[<i>]`, counting from 0. arc looks the name up in the file as it edits it, so a step that another writer added or moved since you read the file does not turn the edit onto its neighbour. A name works anywhere an index does, as in `steps[name=<step>].with.<key>`.
+
+| Step | CLI | MCP |
+| --- | --- | --- |
+| Delete the step named `<step>` | `arc edit-protocol --dir <dir> delete 'steps[name=<step>]'` | `protocol_edit` with `edit`, `path`, `dir` |
+| Move a step | `arc edit-protocol --dir <dir> reorder steps name=<step> before=<other>` (or `after=<other>`) | `protocol_edit` with `edit` set to "reorder", `path`, `from` (`name=<step>`), `to` (`before=<other>` or `after=<other>`), `dir` |
+
+## 3. An operator
+
+Use an operator for work that is not a query over tables already in the database. arc 0.3.0 holds these; `operator_describe` with no arguments (`arc operator describe`) lists the current set.
+
+| Purpose | Operators |
+| --- | --- |
+| Fetching | `http_fetch` (one file at an address), `html_link_discover` (the links on an index page), `archive_extract` (members of a zip), `dlt` (one resource of a paginated REST API, configured by dlt's `rest_api` source in `with: source:`) |
+| Entity resolution | `splink` (scores record pairs with a Splink model the Protocol supplies, for any dataset) |
+| Embedding and projection | `text_embed`, `umap_project` |
+| Export and description | `parquet_export`, `datapackage_describe`, `finetype_validate`, `frictionless_validate`, `lake_descriptor` (a table's finished descriptor, or every table's, from a lake, for `parquet_export`'s `carry_created_from`; a table the lake lacks is a first publish) |
+| Publishing | `ducklake_write` (tables into a DuckLake on object storage, upserted on their keys as one snapshot; without the write credential it publishes into a local lake and the run stays green, and `arc run --publish` makes the live publish required), `ducklake_publish` (one Parquet file into a DuckLake catalog whose data path is local) |
+| A pinned Python script | `uv` (a script pinned by its digest, run with uv) |
+
+Read the operator's `with:` before recording it, and pass it as JSON. `operator_record` checks it against the operator's schema and refuses a block that does not fit, naming the field, with the Protocol untouched.
+
+| Step | CLI | MCP |
+| --- | --- | --- |
+| The operator's `with:` schema | `arc operator describe <operator>` | `operator_describe` with `operator` |
+| Record it | `arc operator record <operator> --name <step> --with '<json>' --description "<why>" --dir <dir>` | `operator_record` with `operator`, `name`, `with`, `description`, `dir` |
+| Change one value of its `with:` | `arc edit-protocol --dir <dir> replace 'steps[name=<step>].with.<key>' <value>` | `protocol_edit` with `edit`, `path`, `value`, `dir` |
+
+An operator's output file is declared by the operator, so do not add a `produces:` for it: a step that reads the file depends on its path. A fetch that should not re-download on every run takes a precondition, as brewtrend's do:
+
+```yaml
+- name: fetch_cask_30d
+  description: Download cask install counts for the last 30 days
+  op: http_fetch@1
+  with:
+    url: https://formulae.brew.sh/api/analytics/cask-install/homebrew-cask/30d.json
+    out: data/cask/30d.json
+  preconditions:
+    - modified_after: { path: data/cask/30d.json, period: 24h }
+```
+
+Record a fetch (this records the step and runs nothing, so nothing is downloaded):
+
+```sh arc-example
+arc operator record http_fetch --name fetch_rates --with '{"url": "https://example.com/rates.csv", "out": "data/rates.csv"}' --description "Download the day's exchange rates"
+```
+
+```text expect
+recorded step fetch_rates as http_fetch
+```
+
+Over MCP:
+
+```json tool=operator_record
+{"operator": "http_fetch", "name": "fetch_rates", "with": {"url": "https://example.com/rates.csv", "out": "data/rates.csv"}, "description": "Download the day's exchange rates", "dir": "/Users/me/work/rates"}
+```
+
+## 4. A shell command, last
+
+Only when no operation, SQL step or operator can do the work: a tool arc has no operator for, such as zipping the exported files, or printing a file to the terminal (almanac's `show`). No record verb writes a command step; append it to the spec as YAML, with its own `- ` line indented to match the other steps.
+
+| Step | CLI | MCP |
+| --- | --- | --- |
+| Append a command step | `arc edit-protocol --dir <dir> append steps '<item>'` | `protocol_edit` with `edit`, `path`, `item`, `dir` |
+
+Give it a `description:`, and declare what it reads (`depends_on:`) and writes (`produces:`), because arc cannot see either. Without a precondition a command step runs on every run. Keep the command to one short line. It runs on arc's own shell, a bash-compatible shell built into arc, not the machine's `sh`, so it behaves the same wherever the Protocol runs, though the programs it calls still come from `PATH`; `arc run` refuses the run before its first step if the line does not parse. Try the line first with `arc shell -c '<line>'`, which runs it exactly as the step will.
+
+```json tool=protocol_edit
+{"edit": "append", "path": "steps", "item": "  - name: bundle_outputs\n    description: Zip the exported file for the user to send\n    command: zip -qj build/outputs.zip build/sales.parquet\n    depends_on: [build/sales.parquet]\n    produces: [build/outputs.zip]\n", "dir": "/Users/me/work/monthly_sales"}
+```
